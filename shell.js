@@ -117,7 +117,8 @@
         const want = Number(new URLSearchParams(location.search).get("release")) || null;
         const r = await fetch(CFG.url + "/rest/v1/rpc/app", { method: "POST",
           headers: { apikey: CFG.key, Authorization: "Bearer " + await token(), "Content-Type": "application/json",
-            "Content-Profile": "cab", "Accept-Profile": "cab" }, body: JSON.stringify(want ? { p_release: want } : {}) });
+            "Content-Profile": "cab", "Accept-Profile": "cab" },
+          body: JSON.stringify(Object.assign({}, want ? { p_release: want } : {}, CFG.channel ? { p_channel: CFG.channel } : {})) });
         pack = await r.json().catch(() => null);
         if (!r.ok || !pack) throw Object.assign(new Error((pack && pack.message) || "ошибка " + r.status), { status: r.status, code: pack && pack.code });
       }
@@ -126,7 +127,7 @@
       if (e.auth || e.status === 401) return signOut("Вход устарел — войдите заново");
       return showStop(e.status ? "Кабинет не открылся: " + e.message + "." : "Нет связи — проверьте интернет.");
     }
-    window.MP = { cfg: CFG, token, signOut, release: { id: pack.id, version: pack.version, preview: !!pack.preview }, started: false };
+    window.MP = { cfg: CFG, token, signOut, release: { id: pack.id, version: pack.version, preview: !!pack.preview, channel: CFG.channel || null }, started: false };
     try { await run(pack); } catch (e) { showStop("Кабинет не запустился."); }
   }
 
