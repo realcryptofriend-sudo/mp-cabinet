@@ -1,5 +1,11 @@
 "use strict";
 (() => {
+  // Открыли по http — сразу уходим на https: пароль вводится только на защищённой странице. Сайт и сам перенаправляет,
+  // но у своего домена это включается не сразу, а эта строка действует всегда (на Mac при местном просмотре — нет).
+  if (location.protocol === "http:" && !["localhost", "127.0.0.1"].includes(location.hostname)) {
+    location.replace("https://" + location.host + location.pathname + location.search);
+    return;
+  }
   const CFG = window.MP_CONFIG, KEY = "mp_session", MSG = "mp_login_message";
   const root = document.getElementById("app");
   let session = null, renewing = null;
