@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 1024 1024" role="img" aria-label="Pumbik — знак">
+  <title>Pumbik — знак</title>
+  <g fill="#1F5FD0" transform="translate(512 512) scale(2.5906735751295336) translate(0 7.66)">
+    <g>
+      <g transform="translate(0 -34) scale(.96)"><g>
+      <g>
+      <path d="M-193 8C-193 -35 -159 -69 -117 -72C-117 -107 -83 -135 -47 -123C-29 -165 29 -165 47 -123C83 -135 117 -107 117 -72C159 -69 193 -35 193 8C193 53 161 84 118 68C109 117 62 154 0 154C-62 154 -109 117 -118 68C-161 84 -193 53 -193 8Z"/>
+    </g><path fill="white" d="M0 -15C14 -15 26 -21 33 -33Q50 -15 77 -21C109 -52 158 -32 158 7C158 41 121 44 117 23C116 15 122 10 128 14C141 22 145 -8 119 -10C92 -13 77 17 96 48C96 94 52 128 0 128C-52 128 -96 94 -96 48C-77 17 -92 -13 -119 -10C-145 -8 -141 22 -128 14C-122 10 -116 15 -117 23C-121 44 -158 41 -158 7C-158 -32 -109 -52 -77 -21Q-50 -15 -33 -33C-26 -21 -14 -15 0 -15Z"/><g>
+      <ellipse cx="-49" cy="43" rx="14" ry="20"/><ellipse cx="49" cy="43" rx="14" ry="20"/>
+      <path d="M-18 66C-10 80 10 80 18 66" fill="none" stroke="#1F5FD0" stroke-width="13" stroke-linecap="round"/>
+    </g>
+    </g></g>
+      <rect x="-168" y="63" width="336" height="104" rx="23"/>
+      <rect x="-144" y="85" width="288" height="60" rx="2" fill="white"/>
+      <path fill="white" stroke="#1F5FD0" stroke-width="14" d="M-116 71C-116 37 -46 37 -46 71Q-46 87 -61 87H-101Q-116 87 -116 71Z"/>
+      <g transform="scale(-1 1)"><path fill="white" stroke="#1F5FD0" stroke-width="14" d="M-116 71C-116 37 -46 37 -46 71Q-46 87 -61 87H-101Q-116 87 -116 71Z"/></g>
+    </g>
+  </g>
+</svg>

@@ -1,7 +1,5 @@
 "use strict";
 (() => {
-  // Открыли по http — сразу уходим на https: пароль вводится только на защищённой странице. Сайт и сам перенаправляет,
-  // но у своего домена это включается не сразу, а эта строка действует всегда (на Mac при местном просмотре — нет).
   if (location.protocol === "http:" && !["localhost", "127.0.0.1"].includes(location.hostname)) {
     location.replace("https://" + location.host + location.pathname + location.search);
     return;
@@ -68,7 +66,7 @@
     const pass = el("input", { type: "password", autocomplete: "current-password" });
     const err = el("div", { class: "err" }, message || "");
     const btn = el("button", { type: "submit" }, "Войти");
-    const form = el("form", { class: "login" }, el("h1", {}, "Pumbik — вход"),
+    const form = el("form", { class: "login" }, el("img", { class: "logo", src: "logo.svg", alt: "Pumbik", width: "175", height: "40" }),
       el("label", {}, "Почта"), email, el("label", {}, "Пароль"), pass, err, btn);
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
