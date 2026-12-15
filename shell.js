@@ -66,7 +66,7 @@
     const pass = el("input", { type: "password", autocomplete: "current-password" });
     const err = el("div", { class: "err" }, message || "");
     const btn = el("button", { type: "submit" }, "Войти");
-    const form = el("form", { class: "login" }, el("img", { class: "logo", src: "logo.svg", alt: "Pumbik", width: "175", height: "40" }),
+    const form = el("form", { class: "login" }, el("img", { class: "logo", src: "logo.svg", alt: "Pumbik", width: "254", height: "58" }),
       el("label", {}, "Почта"), email, el("label", {}, "Пароль"), pass, err, btn);
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
