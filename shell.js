@@ -62,7 +62,7 @@
     const pass = el("input", { type: "password", autocomplete: "current-password" });
     const err = el("div", { class: "err" }, message || "");
     const btn = el("button", { type: "submit" }, "Войти");
-    const form = el("form", { class: "login" }, el("h1", {}, "MP Printer — вход"),
+    const form = el("form", { class: "login" }, el("h1", {}, "Pumbik — вход"),
       el("label", {}, "Почта"), email, el("label", {}, "Пароль"), pass, err, btn);
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
