@@ -248,15 +248,14 @@
     else if (now.until > session.until) session = now;
   });
 
-  const turn = () => {
-    try {
-      const so = window.screen && window.screen.orientation;
-      if (!so || !so.lock || !window.matchMedia("(pointer: coarse)").matches) return;
-      if (localStorage.getItem("mp_turn") === "1") { if (so.unlock) so.unlock(); } else so.lock("portrait").catch(() => {});
-    } catch (e) { /* устройство не умеет — остаётся как есть */ }
-  };
-  turn();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) turn(); });
+  const seen = window.visualViewport;
+  if (seen) {
+    const fit = () => { const top = document.documentElement;
+      top.style.setProperty("--login-h", Math.round(seen.height) + "px");
+      top.classList.toggle("login-kbd", seen.height < window.innerHeight - 120); };
+    seen.addEventListener("resize", fit);
+    fit();
+  }
 
   session = stored();
   const message = sessionStorage.getItem(MSG);
