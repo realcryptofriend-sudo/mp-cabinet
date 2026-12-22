@@ -248,6 +248,16 @@
     else if (now.until > session.until) session = now;
   });
 
+  const turn = () => {
+    try {
+      const so = window.screen && window.screen.orientation;
+      if (!so || !so.lock || !window.matchMedia("(pointer: coarse)").matches) return;
+      if (localStorage.getItem("mp_turn") === "1") { if (so.unlock) so.unlock(); } else so.lock("portrait").catch(() => {});
+    } catch (e) { /* устройство не умеет — остаётся как есть */ }
+  };
+  turn();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) turn(); });
+
   session = stored();
   const message = sessionStorage.getItem(MSG);
   sessionStorage.removeItem(MSG);

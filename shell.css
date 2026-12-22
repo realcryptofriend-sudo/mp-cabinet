@@ -27,7 +27,11 @@ input, select, textarea { font: inherit; padding: 8px 10px; border: 1px solid #c
 /* узкий экран (телефон, ручной терминал): окно входа — с полями по краям, поля ввода крупнее (мельче 16 точек — телефон
    приближает страницу при вводе). На компьютере эти правила не действуют. */
 @media (max-width: 760px) {
-  .login { margin: 7vh 12px; padding: 22px 18px; }
+  /* окно входа — по центру экрана и по ширине, и по высоте (23.12.2026: в приложении на терминале оно было прижато влево
+     и вверх: поля «7vh 12px» отменяли выравнивание по центру) */
+  .login { margin: 7vh auto; width: calc(100% - 24px); max-width: 420px; padding: 22px 18px; }
+  #app:has(> .login) { min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding-bottom: 8vh; }
+  #app:has(> .login) > .login { margin: 0 auto; }
   .login input { font-size: 16px; padding-top: 10px; padding-bottom: 10px; }
   .login button { padding: 12px 16px; font-size: 16px; }
   .login .val { flex-wrap: wrap; gap: 6px 10px; }                 /* значение — своей строкой целиком, «скопировать» — под ним справа */
