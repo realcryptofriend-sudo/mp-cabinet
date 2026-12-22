@@ -86,6 +86,88 @@
     email.focus();
   }
 
+  const LINK_WHY = {
+    unknown: "Ссылка не подошла. Проверьте, что она скопирована целиком; если так — попросите у владельца кабинета новую.",
+    expired: "Срок этой ссылки вышел. Попросите у владельца кабинета новую.",
+    used: "По этой ссылке пароль уже показан столько раз, сколько можно. Если вы его не сохранили — попросите у владельца кабинета новый.",
+    changed: "Пароль этого входа уже сменён — ссылка больше не нужна. Войдите со своим паролем.",
+    closed: "Этот вход закрыт. Обратитесь к владельцу кабинета." };
+  const times = (n) => n + (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? " раза" : " раз");
+  const dropSecret = () => { try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { location.hash = ""; } };
+
+  async function linkAsk(fn, secret) {
+    const r = await fetch(CFG.url + "/rest/v1/rpc/" + fn, { method: "POST",
+      headers: { apikey: CFG.key, Authorization: "Bearer " + CFG.key, "Content-Type": "application/json" }, body: JSON.stringify({ p_token: secret }) });
+    const data = await r.json().catch(() => null);
+    if (!r.ok || !data) throw new Error("ошибка " + r.status);
+    return data;
+  }
+
+  function linkCard(...kids) {
+    return el("div", { class: "login link" }, el("img", { class: "logo", src: "logo.svg", alt: "Pumbik", width: "254", height: "58" }), ...kids.filter(Boolean));
+  }
+
+  function linkStop(text) {
+    const go = el("button", { type: "button" }, session ? "В кабинет" : "Ко входу в кабинет");
+    go.addEventListener("click", () => { dropSecret(); if (session) boot(); else showLogin(); });
+    dropSecret();
+    root.replaceChildren(linkCard(el("h1", {}, "Пароль для входа в Pumbik"), el("div", { class: "hint bad" }, text), go));
+  }
+
+  function linkShown(got) {
+    const row = (title, value) => {
+      const copy = el("button", { type: "button", class: "copy" }, "скопировать");
+      copy.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(value); copy.textContent = "скопировано ✓"; } catch (e) { copy.textContent = "выделите и скопируйте"; } });
+      return [el("label", {}, title), el("div", { class: "val" }, el("span", {}, value), copy)];
+    };
+    const err = el("div", { class: "err" });
+    const go = el("button", { type: "button" }, session ? "В кабинет" : "Войти с этим паролем");
+    go.addEventListener("click", async () => {
+      if (session) { boot(); return; }
+      go.disabled = true;
+      err.textContent = "";
+      try { keep(await auth("token?grant_type=password", { email: got.login, password: got.password })); }
+      catch (e) {
+        err.textContent = e.status === 400 ? "Этот пароль не подошёл — попросите у владельца кабинета новый" : e.status === 429 ? "Слишком много попыток — подождите минуту"
+          : e.status ? "Войти не получилось: " + e.message : "Нет связи — проверьте интернет";
+        go.disabled = false;
+        return;
+      }
+      boot();
+    });
+    root.replaceChildren(linkCard(el("h1", {}, "Ваш вход в Pumbik"), ...row("Учётное имя", got.login), ...row("Пароль", got.password),
+      el("div", { class: "note" }, "Сохраните пароль сейчас — в хранителе паролей или там, где его видите только вы. " +
+        (got.left > 0 ? "Эта ссылка покажет его ещё " + times(got.left) + "." : "Больше эта ссылка пароль не покажет.")),
+      got.must_change ? el("div", { class: "hint" }, "При первом входе кабинет попросит придумать свой пароль — после этого выданный перестанет действовать.") : null,
+      session ? el("div", { class: "hint" }, "В этом браузере кабинет уже открыт под другим входом. Чтобы войти под этим — сначала выйдите из кабинета: меню под именем → «Выйти».") : null,
+      err, go));
+  }
+
+  async function showPassLink(secret) {
+    root.replaceChildren(el("div", { class: "boot" }, "Загрузка…"));
+    let peek;
+    try { peek = await linkAsk("mp_password_link_peek", secret); }
+    catch (e) { root.replaceChildren(linkCard(el("h1", {}, "Пароль для входа в Pumbik"), el("div", { class: "hint bad" }, "Нет связи — проверьте интернет и обновите страницу."))); return; }
+    if (!peek.ok) { linkStop(LINK_WHY[peek.why] || LINK_WHY.unknown); return; }
+    const err = el("div", { class: "err" });
+    const btn = el("button", { type: "button" }, "Показать пароль");
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      err.textContent = "";
+      let got;
+      try { got = await linkAsk("mp_password_link_open", secret); }
+      catch (e) { err.textContent = "Нет связи — проверьте интернет и нажмите ещё раз."; btn.disabled = false; return; }
+      if (!got.ok) { linkStop(LINK_WHY[got.why] || LINK_WHY.unknown); return; }
+      dropSecret();
+      linkShown(got);
+    });
+    root.replaceChildren(linkCard(el("h1", {}, "Пароль для входа в Pumbik"),
+      el("div", { class: "hint" }, peek.name + ", по этой ссылке — ваши учётное имя и пароль для входа в кабинет."),
+      el("div", { class: "hint" }, "Ссылка покажет пароль ещё " + times(peek.left) + ". Приготовьтесь сохранить его: в хранителе паролей или там, где его видите только вы."),
+      err, btn));
+  }
+
   function showStop(text) {
     const again = el("button", {}, "Повторить");
     again.addEventListener("click", () => location.reload());
@@ -145,5 +227,8 @@
   session = stored();
   const message = sessionStorage.getItem(MSG);
   sessionStorage.removeItem(MSG);
-  if (session) boot(); else showLogin(message);
+  const secret = () => { const m = /^#pw=([A-Za-z0-9_-]{30,100})$/.exec(location.hash || ""); return m ? m[1] : null; };
+  window.addEventListener("hashchange", () => { if (secret()) location.reload(); });     // ссылку вставили в уже открытую вкладку
+  if (secret()) showPassLink(secret());
+  else if (session) boot(); else showLogin(message);
 })();
