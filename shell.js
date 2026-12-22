@@ -21,10 +21,25 @@
   };
   const fresh = () => session.until - Date.now() / 1000 > 90;
 
+  const WAIT_AUTH = 20000, WAIT_APP = 60000;
+  const NO_VPN = "Так бывает, когда на устройстве не включён VPN: сайт открывается, а ответы базы не доходят.";
+  async function ask(url, opt, ms) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(url, Object.assign({}, opt, { signal: ctl.signal }));
+      const data = await r.json().catch((e) => { if (ctl.signal.aborted) throw e; return null; });
+      return { r, data };
+    } catch (e) {
+      if (ctl.signal.aborted) throw Object.assign(new Error("база не ответила"), { slow: true });
+      throw e;
+    } finally { clearTimeout(timer); }
+  }
+
   async function auth(path, body) {
-    const r = await fetch(CFG.url + "/auth/v1/" + path, { method: "POST",
-      headers: { apikey: CFG.key, "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const data = await r.json().catch(() => ({}));
+    const got = await ask(CFG.url + "/auth/v1/" + path, { method: "POST",
+      headers: { apikey: CFG.key, "Content-Type": "application/json" }, body: JSON.stringify(body) }, WAIT_AUTH);
+    const r = got.r, data = got.data || {};
     if (!r.ok) throw Object.assign(new Error(data.msg || data.error_description || "ошибка " + r.status), { status: r.status });
     return data;
   }
@@ -76,7 +91,9 @@
         keep(await auth("token?grant_type=password", { email: email.value.trim(), password: pass.value }));
       } catch (e) {
         err.textContent = e.status === 400 ? "Почта или пароль не подошли" : e.status === 429 ? "Слишком много попыток — подождите минуту"
-          : e.status ? "Войти не получилось: " + e.message : "Нет связи — проверьте интернет";
+          : e.status ? "Войти не получилось: " + e.message
+          : e.slow ? "База не ответила за 20 секунд. " + NO_VPN + " Включите VPN и нажмите «Войти» ещё раз."
+          : "Нет связи — проверьте интернет";
         btn.disabled = false;
         return;
       }
@@ -195,24 +212,31 @@
   }
 
   async function boot() {
-    root.replaceChildren(el("div", { class: "boot" }, "Загрузка…"));
+    const wait = el("div", { class: "boot" }, "Загрузка…");
+    root.replaceChildren(wait);
+    const slow = setTimeout(() => { wait.textContent = "Загрузка… страницы читаются дольше обычного, подождите."; }, 9000);
     let pack;
     try {
       if (CFG.dev) pack = { id: null, version: "местная сборка", dev: true };
       else {
         const want = Number(new URLSearchParams(location.search).get("release")) || null;
-        const r = await fetch(CFG.url + "/rest/v1/rpc/app", { method: "POST",
+        const got = await ask(CFG.url + "/rest/v1/rpc/app", { method: "POST",
           headers: { apikey: CFG.key, Authorization: "Bearer " + await token(), "Content-Type": "application/json",
             "Content-Profile": "cab", "Accept-Profile": "cab" },
-          body: JSON.stringify(Object.assign({}, want ? { p_release: want } : {}, CFG.channel ? { p_channel: CFG.channel } : {})) });
-        pack = await r.json().catch(() => null);
+          body: JSON.stringify(Object.assign({}, want ? { p_release: want } : {}, CFG.channel ? { p_channel: CFG.channel } : {})) }, WAIT_APP);
+        const r = got.r;
+        pack = got.data;
         if (!r.ok || !pack) throw Object.assign(new Error((pack && pack.message) || "ошибка " + r.status), { status: r.status, code: pack && pack.code });
       }
     } catch (e) {
+      clearTimeout(slow);
       if (e.code === "28000") return signOut(e.message);
       if (e.auth || e.status === 401) return signOut("Вход устарел — войдите заново");
-      return showStop(e.status ? "Кабинет не открылся: " + e.message + "." : "Нет связи — проверьте интернет.");
+      return showStop(e.status ? "Кабинет не открылся: " + e.message + "."
+        : e.slow ? "Вход принят, но страницы не загрузились: ответ базы не дошёл до этого устройства. " + NO_VPN + " Включите VPN и нажмите «Повторить»."
+        : "Нет связи — проверьте интернет.");
     }
+    clearTimeout(slow);
     window.MP = { cfg: CFG, token, signOut, release: { id: pack.id, version: pack.version, preview: !!pack.preview, channel: CFG.channel || null }, started: false };
     try { await run(pack); } catch (e) { showStop("Кабинет не запустился."); }
   }
