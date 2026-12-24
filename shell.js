@@ -21,24 +21,99 @@
   };
   const fresh = () => session.until - Date.now() / 1000 > 90;
 
+  const NET = "mp_net", HOLD = 10 * 60000, PROBE_MS = 5000, PROBE_SIZE = 48000;
+  const net = (() => { try { return JSON.parse(localStorage.getItem(NET)) || {}; } catch (e) { return {}; } })();
+  const netSave = () => { try { localStorage.setItem(NET, JSON.stringify(net)); } catch (e) { /* не запомнится — выберем заново */ } };
+  const base = () => (CFG.relay && net.via === "relay" ? CFG.relay : CFG.url);
+  const other = (b) => (!CFG.relay ? null : b === CFG.relay ? CFG.url : CFG.relay);
+  async function probe(b, size, limit) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), limit || PROBE_MS), t0 = Date.now();
+    try {
+      const r = await fetch(b + "/rest/v1/rpc/mp_ping", { method: "POST", signal: ctl.signal, cache: "no-store",
+        headers: { apikey: CFG.key, "Content-Type": "application/json" }, body: JSON.stringify({ p_size: size || PROBE_SIZE }) });
+      const text = await r.text();
+      return { ok: r.ok && text.length >= (size || PROBE_SIZE), ms: Date.now() - t0 };
+    } catch (e) { return { ok: false, ms: Date.now() - t0 }; } finally { clearTimeout(timer); }
+  }
+  let choosing = null;
+  function choose() {
+    if (!CFG.relay) return Promise.resolve();
+    if (choosing) return choosing;
+    choosing = new Promise((done) => {
+      let d = null, r = null, over = false;
+      const end = (via, until) => { if (over) return; over = true; net.via = via; net.until = until; netSave(); done(); };
+      const judge = (late) => {
+        if (d === true) return end("direct", Date.now() + HOLD);
+        if (r === true && (d === false || late)) return end("relay", Date.now() + HOLD);
+        if (d === false && r === false) return end("direct", 0);      // не отвечают оба: связи нет — спросим снова при следующем запросе
+      };
+      probe(CFG.url).then((x) => { d = x.ok; judge(false); });
+      probe(CFG.relay).then((x) => { r = x.ok; judge(false); });
+      setTimeout(() => judge(true), 2500);
+    }).finally(() => { choosing = null; });
+    return choosing;
+  }
+  function way() {
+    if (!CFG.relay) return Promise.resolve();
+    if (!net.via) return choose();
+    if (!(net.until > Date.now())) choose();
+    return Promise.resolve();
+  }
+  function failed(b) {
+    if (!CFG.relay) return;
+    if (b === CFG.url && net.via !== "relay") { net.via = "relay"; net.until = Date.now() + HOLD; netSave(); }
+    else if (b === CFG.relay && net.via === "relay") { net.via = "direct"; net.until = 0; netSave(); }
+  }
+
   const WAIT_AUTH = 20000, WAIT_APP = 60000;
   const NO_VPN = "Так бывает, когда на устройстве не включён VPN: сайт открывается, а ответы базы не доходят.";
-  async function ask(url, opt, ms) {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), ms);
-    try {
-      const r = await fetch(url, Object.assign({}, opt, { signal: ctl.signal }));
-      const data = await r.json().catch((e) => { if (ctl.signal.aborted) throw e; return null; });
-      return { r, data };
-    } catch (e) {
-      if (ctl.signal.aborted) throw Object.assign(new Error("база не ответила"), { slow: true });
-      throw e;
-    } finally { clearTimeout(timer); }
+  async function ask(path, opt, ms, safe, first) {
+    await way();
+    const go = async (b, limit) => {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), limit);
+      try {
+        const r = await fetch(b + path, Object.assign({}, opt, { signal: ctl.signal }));
+        const data = await r.json().catch((e) => { if (ctl.signal.aborted) throw e; return null; });
+        return { r, data };
+      } catch (e) {
+        if (ctl.signal.aborted) throw Object.assign(new Error("база не ответила"), { slow: true });
+        throw e;
+      } finally { clearTimeout(timer); }
+    };
+    const b = base(), alt = safe ? other(b) : null;
+    try { return await go(b, alt && first ? Math.min(ms, first) : ms); }
+    catch (e) {
+      failed(b);
+      if (!alt) throw e;
+      try { return await go(alt, ms); } catch (e2) { failed(alt); throw e2; }
+    }
+  }
+  async function send(path, opt, o) {
+    o = o || {};
+    await way();
+    const go = async (b) => {
+      const ctl = new AbortController();
+      const timer = o.ms ? setTimeout(() => ctl.abort(), o.ms) : null;
+      try {
+        const r = await fetch(b + path, Object.assign({}, opt, { signal: ctl.signal }));
+        return { r, text: await r.text() };
+      } catch (e) {
+        throw Object.assign(new Error(ctl.signal.aborted ? "база не ответила" : "нет связи"), { slow: ctl.signal.aborted, net: true });
+      } finally { clearTimeout(timer); }
+    };
+    const b = base(), alt = o.safe ? other(b) : null;
+    try { return await go(b); }
+    catch (e) {
+      failed(b);
+      if (!alt) throw e;
+      try { return await go(alt); } catch (e2) { failed(alt); throw e2; }
+    }
   }
 
   async function auth(path, body) {
-    const got = await ask(CFG.url + "/auth/v1/" + path, { method: "POST",
-      headers: { apikey: CFG.key, "Content-Type": "application/json" }, body: JSON.stringify(body) }, WAIT_AUTH);
+    const got = await ask("/auth/v1/" + path, { method: "POST",
+      headers: { apikey: CFG.key, "Content-Type": "application/json" }, body: JSON.stringify(body) }, WAIT_AUTH, true, 7000);
     const r = got.r, data = got.data || {};
     if (!r.ok) throw Object.assign(new Error(data.msg || data.error_description || "ошибка " + r.status), { status: r.status });
     return data;
@@ -69,7 +144,7 @@
     if (old) {
       try {
         await Promise.race([new Promise((done) => setTimeout(done, 2500)),
-          fetch(CFG.url + "/auth/v1/logout?scope=local", { method: "POST", keepalive: true,
+          fetch(base() + "/auth/v1/logout?scope=local", { method: "POST", keepalive: true,
             headers: { apikey: CFG.key, Authorization: "Bearer " + old.access } })]);
       } catch (e) { /* связи нет — вход забыт в браузере */ }
     }
@@ -99,8 +174,60 @@
       }
       boot();
     });
+    form.append(el("a", { class: "netlink", href: "#net" }, "Проверка связи"));     // ссылка — внутри окна: окно входа стоит по центру одно
     root.replaceChildren(form);
     email.focus();
+  }
+
+  function showNet() {
+    const where = el("select", {}, ...["Wi-Fi склада", "мобильная сеть", "Wi-Fi дома или офиса", "другое"].map((x) => el("option", { value: x }, x)));
+    const btn = el("button", { type: "button" }, "Проверить");
+    const out = el("div", { class: "netout" });
+    const back = el("a", { class: "netlink", href: "#" }, "← ко входу");
+    back.addEventListener("click", (ev) => { ev.preventDefault(); try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { location.hash = ""; } location.reload(); });
+    const card = el("div", { class: "login link" }, el("img", { class: "logo", src: "logo.svg", alt: "Pumbik", width: "254", height: "58" }),
+      el("h1", {}, "Проверка связи"),
+      el("p", { class: "hint" }, "Показывает, доходят ли ответы базы до этого устройства. Занимает около минуты. VPN на время проверки выключите."),
+      el("label", {}, "Где вы сейчас"), where, btn, out, back);
+    const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+    const series = async (b, size, n, say) => {
+      const ok = [];
+      for (let i = 0; i < n; i++) { say(i + 1, n); const x = await probe(b, size, 6000); if (x.ok) ok.push(x.ms); }
+      return [ok.length, n, med(ok)];
+    };
+    const line = (name, x) => name + ": " + x[0] + " из " + x[1] + (x[2] !== null ? ", обычно " + (x[2] < 1000 ? x[2] + " мс" : (x[2] / 1000).toFixed(1) + " с") : "");
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      const N = 8, rows = [], say = (what) => (i, n) => { out.replaceChildren(el("p", { class: "hint" }, what + " — " + i + " из " + n + "…")); };
+      const res = { v: 1, where: where.value, at: new Date().toISOString(), conn: (navigator.connection && navigator.connection.effectiveType) || null, direct: null, relay: null };
+      res.direct = { small: await series(CFG.url, 300, N, say("Напрямую, короткий ответ")), big: await series(CFG.url, PROBE_SIZE, N, say("Напрямую, длинный ответ")) };
+      if (CFG.relay) res.relay = { small: await series(CFG.relay, 300, N, say("Через посредника, короткий ответ")), big: await series(CFG.relay, PROBE_SIZE, N, say("Через посредника, длинный ответ")) };
+      const good = (x) => !!x && x.big[0] >= x.big[1] - 1, dOk = good(res.direct), rOk = good(res.relay);
+      const verdict = dOk ? "Прямой путь работает: ответы базы доходят."
+        : rOk ? "Напрямую длинные ответы не доходят, через посредника — доходят. Кабинет на этом устройстве будет работать без VPN."
+        : res.relay ? "Ответы не доходят ни напрямую, ни через посредника. Проверьте интернет; если сайты открываются — скажите владельцу кабинета."
+        : res.direct.small[0] >= N - 1 ? "Короткие ответы доходят, длинные — нет: на этом устройстве кабинет без VPN работать не будет, пока не подключён посредник."
+        : "Ответы базы до этого устройства не доходят. Проверьте интернет.";
+      res.verdict = dOk ? "direct" : rOk ? "relay" : "none";
+      let sent = false;
+      for (const b of [CFG.url, CFG.relay].filter(Boolean)) {
+        if (sent) break;
+        const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 6000);
+        try {
+          const r = await fetch(b + "/rest/v1/rpc/mp_net_note", { method: "POST", signal: ctl.signal,
+            headers: { apikey: CFG.key, "Content-Type": "application/json" }, body: JSON.stringify({ p_note: res }) });
+          sent = r.ok && ((await r.json().catch(() => null)) || {}).ok === true;
+        } catch (e) { sent = false; } finally { clearTimeout(timer); }
+      }
+      out.replaceChildren(el("p", { class: "hint " + (dOk || rOk ? "good" : "bad") }, verdict),
+        el("p", { class: "hint" }, line("Напрямую, короткий ответ", res.direct.small)), el("p", { class: "hint" }, line("Напрямую, длинный ответ", res.direct.big)),
+        ...(res.relay ? [el("p", { class: "hint" }, line("Через посредника, короткий", res.relay.small)), el("p", { class: "hint" }, line("Через посредника, длинный", res.relay.big))]
+          : [el("p", { class: "hint" }, "Посредник к кабинету ещё не подключён.")]),
+        el("p", { class: "hint" }, sent ? "Результат записан — владельцу кабинета его видно." : "Результат записать не удалось: покажите этот экран владельцу кабинета."));
+      btn.disabled = false;
+      btn.textContent = "Проверить ещё раз";
+    });
+    root.replaceChildren(card);
   }
 
   const LINK_WHY = {
@@ -113,9 +240,10 @@
   const dropSecret = () => { try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { location.hash = ""; } };
 
   async function linkAsk(fn, secret) {
-    const r = await fetch(CFG.url + "/rest/v1/rpc/" + fn, { method: "POST",
-      headers: { apikey: CFG.key, Authorization: "Bearer " + CFG.key, "Content-Type": "application/json" }, body: JSON.stringify({ p_token: secret }) });
-    const data = await r.json().catch(() => null);
+    const got = await ask("/rest/v1/rpc/" + fn, { method: "POST",
+      headers: { apikey: CFG.key, Authorization: "Bearer " + CFG.key, "Content-Type": "application/json" }, body: JSON.stringify({ p_token: secret }) },
+      WAIT_AUTH, fn === "mp_password_link_peek", 7000);
+    const r = got.r, data = got.data;
     if (!r.ok || !data) throw new Error("ошибка " + r.status);
     return data;
   }
@@ -220,10 +348,10 @@
       if (CFG.dev) pack = { id: null, version: "местная сборка", dev: true };
       else {
         const want = Number(new URLSearchParams(location.search).get("release")) || null;
-        const got = await ask(CFG.url + "/rest/v1/rpc/app", { method: "POST",
+        const got = await ask("/rest/v1/rpc/app", { method: "POST",
           headers: { apikey: CFG.key, Authorization: "Bearer " + await token(), "Content-Type": "application/json",
             "Content-Profile": "cab", "Accept-Profile": "cab" },
-          body: JSON.stringify(Object.assign({}, want ? { p_release: want } : {}, CFG.channel ? { p_channel: CFG.channel } : {})) }, WAIT_APP);
+          body: JSON.stringify(Object.assign({}, want ? { p_release: want } : {}, CFG.channel ? { p_channel: CFG.channel } : {})) }, WAIT_APP, true, 20000);
         const r = got.r;
         pack = got.data;
         if (!r.ok || !pack) throw Object.assign(new Error((pack && pack.message) || "ошибка " + r.status), { status: r.status, code: pack && pack.code });
@@ -237,7 +365,8 @@
         : "Нет связи — проверьте интернет.");
     }
     clearTimeout(slow);
-    window.MP = { cfg: CFG, token, signOut, release: { id: pack.id, version: pack.version, preview: !!pack.preview, channel: CFG.channel || null }, started: false };
+    window.MP = { cfg: CFG, token, signOut, release: { id: pack.id, version: pack.version, preview: !!pack.preview, channel: CFG.channel || null }, started: false,
+      send, base, net: () => ({ relay: !!CFG.relay, via: CFG.relay ? net.via || "direct" : "direct", until: net.until || 0 }) };
     try { await run(pack); } catch (e) { showStop("Кабинет не запустился."); }
   }
 
@@ -262,6 +391,9 @@
   sessionStorage.removeItem(MSG);
   const secret = () => { const m = /^#pw=([A-Za-z0-9_-]{30,100})$/.exec(location.hash || ""); return m ? m[1] : null; };
   window.addEventListener("hashchange", () => { if (secret()) location.reload(); });     // ссылку вставили в уже открытую вкладку
+  const netPage = () => location.hash === "#net";
+  window.addEventListener("hashchange", () => { if (netPage() && !window.MP) showNet(); });
   if (secret()) showPassLink(secret());
+  else if (netPage()) showNet();
   else if (session) boot(); else showLogin(message);
 })();

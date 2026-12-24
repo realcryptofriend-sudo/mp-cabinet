@@ -15,6 +15,11 @@ input, select, textarea { font: inherit; padding: 8px 10px; border: 1px solid #c
 .login.link h1 { margin: 0 0 12px; }
 .login .hint { font-size: 14px; line-height: 1.45; color: var(--mute); margin: 0 0 10px; }
 .login .hint.bad { color: var(--bad); }
+.login .hint.good { color: #1e7b3c; font-weight: 600; }
+.login select { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.login .netlink { display: block; text-align: center; margin-top: 16px; font-size: 13px; color: var(--mute); text-decoration: underline dotted; }
+.netout { margin-top: 14px; }
+.netout .hint { margin: 0 0 6px; }
 .login .val { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; background: #f3f6fc; border: 1px solid var(--line); border-radius: 6px;
   font: 600 16px/1.3 ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
 .login .val span { user-select: all; -webkit-user-select: all; }
