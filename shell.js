@@ -174,7 +174,7 @@
       }
       boot();
     });
-    form.append(el("a", { class: "netlink", href: "#net" }, "Проверка связи"));     // ссылка — внутри окна: окно входа стоит по центру одно
+    if (CFG.channel !== "stable") form.append(el("a", { class: "netlink", href: "#net" }, "Проверка связи"));
     root.replaceChildren(form);
     email.focus();
   }
