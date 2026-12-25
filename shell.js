@@ -21,11 +21,21 @@
   };
   const fresh = () => session.until - Date.now() / 1000 > 90;
 
-  const NET = "mp_net", HOLD = 10 * 60000, PROBE_MS = 5000, PROBE_SIZE = 48000;
+  const NET = "mp_net", HOLD = 10 * 60000, HOLDS = [10, 20, 30, 60], HEDGE = 3000, PROBE_MS = 5000, PROBE_SIZE = 48000;
   const net = (() => { try { return JSON.parse(localStorage.getItem(NET)) || {}; } catch (e) { return {}; } })();
-  const netSave = () => { try { localStorage.setItem(NET, JSON.stringify(net)); } catch (e) { /* не запомнится — выберем заново */ } };
+  let netV = 0;                                    // счётчик смен пути: по нему видно, менял ли путь кто-то ещё, пока шёл запрос
+  const netSave = () => { netV++; try { localStorage.setItem(NET, JSON.stringify(net)); } catch (e) { /* не запомнится — выберем заново */ } };
   const base = () => (CFG.relay && net.via === "relay" ? CFG.relay : CFG.url);
   const other = (b) => (!CFG.relay ? null : b === CFG.relay ? CFG.url : CFG.relay);
+  const today = () => new Date().toDateString();
+  function toRelay() {
+    if (net.day !== today()) { net.day = today(); net.lvl = 0; }
+    const n = net.lvl || 0;
+    net.via = "relay"; net.until = Date.now() + HOLDS[Math.min(n, HOLDS.length - 1)] * 60000; net.lvl = n + 1;
+    netSave();
+  }
+  function toDirect(until) { net.via = "direct"; net.until = until; netSave(); }
+  const netUndo = (mark, mine, was) => { if (netV !== mark + mine) return; const o = JSON.parse(was); Object.keys(net).forEach((k) => { delete net[k]; }); Object.assign(net, o); netSave(); };
   async function probe(b, size, limit) {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), limit || PROBE_MS), t0 = Date.now();
     try {
@@ -41,11 +51,11 @@
     if (choosing) return choosing;
     choosing = new Promise((done) => {
       let d = null, r = null, over = false;
-      const end = (via, until) => { if (over) return; over = true; net.via = via; net.until = until; netSave(); done(); };
+      const end = (via) => { if (over) return; over = true; if (via === "relay") toRelay(); else if (via === "direct") toDirect(Date.now() + HOLD); else toDirect(0); done(); };
       const judge = (late) => {
-        if (d === true) return end("direct", Date.now() + HOLD);
-        if (r === true && (d === false || late)) return end("relay", Date.now() + HOLD);
-        if (d === false && r === false) return end("direct", 0);      // не отвечают оба: связи нет — спросим снова при следующем запросе
+        if (d === true) return end("direct");
+        if (r === true && (d === false || late)) return end("relay");
+        if (d === false && r === false) return end("none");           // не отвечают оба: связи нет — спросим снова при следующем запросе
       };
       probe(CFG.url).then((x) => { d = x.ok; judge(false); });
       probe(CFG.relay).then((x) => { r = x.ok; judge(false); });
@@ -53,16 +63,26 @@
     }).finally(() => { choosing = null; });
     return choosing;
   }
+  function recheck() {
+    if (choosing) return choosing;
+    choosing = (async () => {
+      const a = await probe(CFG.url);
+      const b = a.ok && a.ms < 2500 ? await new Promise((go) => setTimeout(go, 1500)).then(() => probe(CFG.url)) : { ok: false, ms: 0 };
+      if (a.ok && b.ok && b.ms < 2500) toDirect(Date.now() + HOLD); else toRelay();
+    })().finally(() => { choosing = null; });
+    return choosing;
+  }
   function way() {
     if (!CFG.relay) return Promise.resolve();
     if (!net.via) return choose();
-    if (!(net.until > Date.now())) choose();
+    if (!(net.until > Date.now())) { if (net.via === "relay") recheck(); else choose(); }
     return Promise.resolve();
   }
   function failed(b) {
-    if (!CFG.relay) return;
-    if (b === CFG.url && net.via !== "relay") { net.via = "relay"; net.until = Date.now() + HOLD; netSave(); }
-    else if (b === CFG.relay && net.via === "relay") { net.via = "direct"; net.until = 0; netSave(); }
+    if (!CFG.relay) return false;
+    if (b === CFG.url && net.via !== "relay") { toRelay(); return true; }
+    if (b === CFG.relay && net.via === "relay") { toDirect(0); return true; }
+    return false;
   }
 
   const WAIT_AUTH = 20000, WAIT_APP = 60000;
@@ -81,34 +101,44 @@
         throw e;
       } finally { clearTimeout(timer); }
     };
-    const b = base(), alt = safe ? other(b) : null;
+    const b = base(), alt = safe ? other(b) : null, mark = netV, was = JSON.stringify(net);
+    let mine = 0;
     try { return await go(b, alt && first ? Math.min(ms, first) : ms); }
     catch (e) {
-      failed(b);
+      if (failed(b)) mine++;
       if (!alt) throw e;
-      try { return await go(alt, ms); } catch (e2) { failed(alt); throw e2; }
+      try { return await go(alt, ms); } catch (e2) { if (failed(alt)) mine++; netUndo(mark, mine, was); throw e2; }
     }
   }
   async function send(path, opt, o) {
     o = o || {};
     await way();
-    const go = async (b) => {
-      const ctl = new AbortController();
-      const timer = o.ms ? setTimeout(() => ctl.abort(), o.ms) : null;
-      try {
-        const r = await fetch(b + path, Object.assign({}, opt, { signal: ctl.signal }));
-        return { r, text: await r.text() };
-      } catch (e) {
-        throw Object.assign(new Error(ctl.signal.aborted ? "база не ответила" : "нет связи"), { slow: ctl.signal.aborted, net: true });
-      } finally { clearTimeout(timer); }
-    };
+    const one = (b, ctl) => fetch(b + path, Object.assign({}, opt, { signal: ctl.signal })).then(async (r) => ({ r, text: await r.text() }));
+    const oops = (slow) => Object.assign(new Error(slow ? "база не ответила" : "нет связи"), { slow, net: true });
     const b = base(), alt = o.safe ? other(b) : null;
-    try { return await go(b); }
-    catch (e) {
-      failed(b);
-      if (!alt) throw e;
-      try { return await go(alt); } catch (e2) { failed(alt); throw e2; }
+    if (!alt) {
+      const ctl = new AbortController(), timer = o.ms ? setTimeout(() => ctl.abort(), o.ms) : null;
+      try { return await one(b, ctl); }
+      catch (e) { failed(b); throw oops(ctl.signal.aborted); }
+      finally { clearTimeout(timer); }
     }
+    const mark = netV, was = JSON.stringify(net);
+    return new Promise((resolve, reject) => {
+      const c1 = new AbortController(), c2 = new AbortController();
+      let over = false, bad1 = false, bad2 = false, on2 = false, mine = 0, tHedge = null, tAll = null;
+      const stop = () => { over = true; clearTimeout(tHedge); clearTimeout(tAll); };
+      const lost = (slow) => { stop(); c1.abort(); c2.abort(); netUndo(mark, mine, was); reject(oops(slow)); };       // не ответили оба
+      const start2 = () => {
+        if (on2 || over) return;
+        on2 = true;
+        one(alt, c2).then((v) => { if (over) return; stop(); c1.abort(); if (!bad1 && failed(b)) mine++; resolve(v); },      // второй путь ответил раньше первого
+          () => { if (over) return; bad2 = true; if (bad1) lost(false); });
+      };
+      one(b, c1).then((v) => { if (over) return; stop(); c2.abort(); resolve(v); },
+        () => { if (over) return; bad1 = true; if (failed(b)) mine++; if (bad2) lost(false); else start2(); });
+      tHedge = setTimeout(start2, HEDGE);
+      if (o.ms) tAll = setTimeout(() => { if (over) return; if (!bad1 && failed(b)) mine++; lost(true); }, o.ms);
+    });
   }
 
   async function auth(path, body) {
@@ -151,13 +181,16 @@
     location.reload();
   }
 
-  function showLogin(message) {
+  function showLogin(message, login) {
     const email = el("input", { type: "email", autocomplete: "username" });
     const pass = el("input", { type: "password", autocomplete: "current-password" });
     const err = el("div", { class: "err" }, message || "");
     const btn = el("button", { type: "submit" }, "Войти");
-    const form = el("form", { class: "login" }, el("img", { class: "logo", src: "logo.svg", alt: "Pumbik", width: "254", height: "58" }),
-      el("label", {}, "Почта"), email, el("label", {}, "Пароль"), pass, err, btn);
+    if (login) email.value = login;
+    const form = el("form", { class: "login" }, ...[el("img", { class: "logo", src: "logo.svg", alt: "Pumbik", width: "254", height: "58" }),
+      el("label", {}, "Почта"), email, el("label", {}, "Пароль"), pass,
+      login ? el("div", { class: "hint" }, "Вставьте пароль, который только что скопировали. Когда браузер предложит сохранить пароль — согласитесь: дальше он подставит его сам.") : null,
+      err, btn].filter(Boolean));
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       err.textContent = "";
@@ -176,7 +209,7 @@
     });
     if (CFG.channel !== "stable") form.append(el("a", { class: "netlink", href: "#net" }, "Проверка связи"));
     root.replaceChildren(form);
-    email.focus();
+    (login ? pass : email).focus();
   }
 
   function showNet() {
@@ -266,27 +299,19 @@
         try { await navigator.clipboard.writeText(value); copy.textContent = "скопировано ✓"; } catch (e) { copy.textContent = "выделите и скопируйте"; } });
       return [el("label", {}, title), el("div", { class: "val" }, el("span", {}, value), copy)];
     };
-    const err = el("div", { class: "err" });
-    const go = el("button", { type: "button" }, session ? "В кабинет" : "Войти с этим паролем");
+    const go = el("button", { type: "button" }, session ? "В кабинет" : "Скопировать пароль и перейти ко входу");
     go.addEventListener("click", async () => {
       if (session) { boot(); return; }
-      go.disabled = true;
-      err.textContent = "";
-      try { keep(await auth("token?grant_type=password", { email: got.login, password: got.password })); }
-      catch (e) {
-        err.textContent = e.status === 400 ? "Этот пароль не подошёл — попросите у владельца кабинета новый" : e.status === 429 ? "Слишком много попыток — подождите минуту"
-          : e.status ? "Войти не получилось: " + e.message : "Нет связи — проверьте интернет";
-        go.disabled = false;
-        return;
-      }
-      boot();
+      try { await navigator.clipboard.writeText(got.password); } catch (e) { /* не скопировалось — человек скопирует сам кнопкой у пароля */ }
+      showLogin("", got.login);
     });
     root.replaceChildren(linkCard(el("h1", {}, "Ваш вход в Pumbik"), ...row("Учётное имя", got.login), ...row("Пароль", got.password),
       el("div", { class: "note" }, "Сохраните пароль сейчас — в хранителе паролей или там, где его видите только вы. " +
         (got.left > 0 ? "Эта ссылка покажет его ещё " + times(got.left) + "." : "Больше эта ссылка пароль не покажет.")),
-      got.must_change ? el("div", { class: "hint" }, "При первом входе кабинет попросит придумать свой пароль — после этого выданный перестанет действовать.") : null,
+      got.must_change ? el("div", { class: "hint" }, "При первом входе кабинет попросит придумать свой пароль — после этого выданный перестанет действовать.")
+        : el("div", { class: "hint" }, "Этот пароль остаётся вашим. Сменить его можно в кабинете: меню под своим именем → «Сменить пароль»."),
       session ? el("div", { class: "hint" }, "В этом браузере кабинет уже открыт под другим входом. Чтобы войти под этим — сначала выйдите из кабинета: меню под именем → «Выйти».") : null,
-      err, go));
+      go));
   }
 
   async function showPassLink(secret) {
@@ -366,7 +391,7 @@
     }
     clearTimeout(slow);
     window.MP = { cfg: CFG, token, signOut, release: { id: pack.id, version: pack.version, preview: !!pack.preview, channel: CFG.channel || null }, started: false,
-      send, base, net: () => ({ relay: !!CFG.relay, via: CFG.relay ? net.via || "direct" : "direct", until: net.until || 0 }) };
+      send, base, net: () => ({ relay: !!CFG.relay, via: CFG.relay ? net.via || "direct" : "direct", until: net.until || 0, lvl: net.lvl || 0 }) };
     try { await run(pack); } catch (e) { showStop("Кабинет не запустился."); }
   }
 

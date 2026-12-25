@@ -1,1 +1,1 @@
-window.MP_CONFIG = {"url": "https://sfsdazxhxecmzwmbwylj.supabase.co", "key": "sb_publishable_ixf3Jv8dEBLI7nuGKUM7cg_r1DVSasm", "build": "24.12.2026 17:59", "channel": "beta", "relay": "https://api.pumbik.com"};
+window.MP_CONFIG = {"url": "https://sfsdazxhxecmzwmbwylj.supabase.co", "key": "sb_publishable_ixf3Jv8dEBLI7nuGKUM7cg_r1DVSasm", "build": "25.12.2026 03:30", "channel": "beta", "relay": "https://api.pumbik.com"};
