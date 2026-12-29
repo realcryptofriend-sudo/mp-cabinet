@@ -22,6 +22,9 @@
   const fresh = () => session.until - Date.now() / 1000 > 90;
 
   const NET = "mp_net", HOLD = 10 * 60000, HOLDS = [10, 20, 30, 60], HEDGE = 3000, PROBE_MS = 5000, PROBE_SIZE = 48000;
+  const HEDGE_SLOW = 7000, HEDGE_MEMO = 60000, HEDGE_MAX = 2;
+  let hedgeBad = [], hedgeNow = 0;                 // когда повтор не помог; сколько повторов сейчас в полёте
+  const hedgeWait = () => { const t = Date.now(); hedgeBad = hedgeBad.filter((x) => t - x < HEDGE_MEMO); return hedgeBad.length >= 2 ? HEDGE_SLOW : HEDGE; };
   const net = (() => { try { return JSON.parse(localStorage.getItem(NET)) || {}; } catch (e) { return {}; } })();
   let netV = 0;                                    // счётчик смен пути: по нему видно, менял ли путь кто-то ещё, пока шёл запрос
   const netSave = () => { netV++; try { localStorage.setItem(NET, JSON.stringify(net)); } catch (e) { /* не запомнится — выберем заново */ } };
@@ -125,18 +128,22 @@
     const mark = netV, was = JSON.stringify(net);
     return new Promise((resolve, reject) => {
       const c1 = new AbortController(), c2 = new AbortController();
-      let over = false, bad1 = false, bad2 = false, on2 = false, mine = 0, tHedge = null, tAll = null;
+      let over = false, bad1 = false, bad2 = false, on2 = false, mine = 0, tHedge = null, tAll = null, t2 = 0;
       const stop = () => { over = true; clearTimeout(tHedge); clearTimeout(tAll); };
       const lost = (slow) => { stop(); c1.abort(); c2.abort(); netUndo(mark, mine, was); reject(oops(slow)); };       // не ответили оба
-      const start2 = () => {
+      const start2 = (forced) => {
         if (on2 || over) return;
-        on2 = true;
-        one(alt, c2).then((v) => { if (over) return; stop(); c1.abort(); if (!bad1 && failed(b)) mine++; resolve(v); },      // второй путь ответил раньше первого
-          () => { if (over) return; bad2 = true; if (bad1) lost(false); });
+        if (forced !== true && hedgeNow >= HEDGE_MAX) return;      // повторов в полёте уже достаточно — этот запрос ждёт свой первый путь
+        on2 = true; t2 = Date.now(); hedgeNow++;
+        one(alt, c2).then((v) => { hedgeNow--; if (over) return;
+            if (!bad1 && Date.now() - t2 > HEDGE) hedgeBad.push(Date.now());      // и второй путь отвечал долго: медленная база, а не путь
+            stop(); c1.abort(); if (!bad1 && failed(b)) mine++; resolve(v); },      // второй путь ответил раньше первого
+          () => { hedgeNow--; if (over) return; bad2 = true; if (bad1) lost(false); });
       };
-      one(b, c1).then((v) => { if (over) return; stop(); c2.abort(); resolve(v); },
-        () => { if (over) return; bad1 = true; if (failed(b)) mine++; if (bad2) lost(false); else start2(); });
-      tHedge = setTimeout(start2, HEDGE);
+      one(b, c1).then((v) => { if (over) return; if (on2) hedgeBad.push(Date.now());      // первый путь ответил сам, хотя повтор уже ушёл: повтор не помог
+          stop(); c2.abort(); resolve(v); },
+        () => { if (over) return; bad1 = true; if (failed(b)) mine++; if (bad2) lost(false); else start2(true); });
+      tHedge = setTimeout(start2, hedgeWait());
       if (o.ms) tAll = setTimeout(() => { if (over) return; if (!bad1 && failed(b)) mine++; lost(true); }, o.ms);
     });
   }
@@ -391,7 +398,8 @@
     }
     clearTimeout(slow);
     window.MP = { cfg: CFG, token, signOut, release: { id: pack.id, version: pack.version, preview: !!pack.preview, channel: CFG.channel || null }, started: false,
-      send, base, net: () => ({ relay: !!CFG.relay, via: CFG.relay ? net.via || "direct" : "direct", until: net.until || 0, lvl: net.lvl || 0 }) };
+      send, base, net: () => ({ relay: !!CFG.relay, via: CFG.relay ? net.via || "direct" : "direct", until: net.until || 0, lvl: net.lvl || 0,
+        hedge: hedgeBad.length, hedging: hedgeNow }) };
     try { await run(pack); } catch (e) { showStop("Кабинет не запустился."); }
   }
 
